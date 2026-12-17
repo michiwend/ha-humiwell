@@ -1,0 +1,228 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Philips Air+ account",
+        "description": "The Air+ cloud signs every request with a value built into the Philips Air+ Android app (the same for every user of an app version). Extract it once from your own copy of the app with `tools/extract_signing_value.py` (see the README). A one-time code is then sent to your Philips account's e-mail.",
+        "data": {
+          "signing_value": "Signing value",
+          "email": "Philips account e-mail"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log in to Air+ again",
+        "description": "The Air+ cloud no longer accepts the login. A new one-time code will be sent to your e-mail. If the Air+ app was updated, the signing value may have changed too.",
+        "data": {
+          "signing_value": "Signing value",
+          "email": "Philips account e-mail"
+        }
+      },
+      "code": {
+        "title": "One-time code",
+        "description": "Enter the code sent to {email}.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "device": {
+        "title": "Humidifier",
+        "data": {
+          "device_id": "Humidifier"
+        }
+      }
+    },
+    "error": {
+      "invalid_signing_value": "Expected `a_` followed by 32 hex characters.",
+      "invalid_email": "The Philips account didn't accept this e-mail.",
+      "invalid_code": "Wrong or expired code.",
+      "invalid_auth": "Logged in, but the cloud refused the signing value.",
+      "cannot_connect": "Couldn't reach the Air+ cloud."
+    },
+    "abort": {
+      "already_configured": "This humidifier is already set up.",
+      "no_devices": "No devices on this Air+ account.",
+      "reauth_successful": "Logged in again."
+    }
+  },
+  "entity": {
+    "humidifier": {
+      "humidifier": {
+        "state_attributes": {
+          "mode": {
+            "state": {
+              "room": "Room control",
+              "auto": "Auto (device)",
+              "sleep": "Sleep",
+              "medium": "Medium",
+              "high": "High"
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "light": {
+        "name": "Light",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "humidity": "Humidity",
+              "warm": "Warm",
+              "dawn": "Dawn",
+              "calm": "Calm",
+              "breath": "Breath"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "internal_humidity": {
+        "name": "Built-in humidity"
+      },
+      "fan_level": {
+        "name": "Fan level"
+      },
+      "mode": {
+        "name": "Device mode",
+        "state": {
+          "off": "Off",
+          "auto": "Auto",
+          "sleep": "Sleep",
+          "medium": "Medium",
+          "high": "High"
+        }
+      },
+      "device_target": {
+        "name": "Device target"
+      },
+      "room_humidity": {
+        "name": "Room humidity"
+      },
+      "control_status": {
+        "name": "Control status",
+        "state": {
+          "room": "Room control",
+          "room_builtin": "Room control (built-in sensor)",
+          "manual": "Manual",
+          "off_on_device": "Off: switched off on the device",
+          "off_in_ha": "Off in Home Assistant",
+          "device_problem": "Paused: device problem",
+          "handover": "Auto on the device: taking over",
+          "no_room_reading": "Holding: no room reading",
+          "no_sensors_chosen": "No room sensors chosen"
+        }
+      },
+      "drying_progress": {
+        "name": "Drying progress"
+      }
+    },
+    "binary_sensor": {
+      "water": {
+        "name": "Water tank empty"
+      },
+      "assembly": {
+        "name": "Not assembled"
+      },
+      "wick": {
+        "name": "Clean wick"
+      },
+      "error": {
+        "name": "Other error"
+      },
+      "drying": {
+        "name": "Drying wick"
+      },
+      "cloud": {
+        "name": "Cloud connection"
+      }
+    },
+    "switch": {
+      "keep_beep_off": {
+        "name": "Keep key beep off"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Control",
+        "description": "Room control: the humidifier's fan level is decided from the room humidity sensors chosen here, not by the device's own Auto mode, whose sensor reads too high. Set the target on the humidifier entity; automations can change it (away, night, laundry drying).",
+        "data": {
+          "sensors": "Room humidity sensors",
+          "min_level": "Lowest level while controlling",
+          "safety_enabled": "Safety switch-off",
+          "safety_margin": "Safety switch-off above target by",
+          "device_auto": "Auto button on the device"
+        },
+        "data_description": {
+          "sensors": "Any humidity sensors in the room, away from the humidifier's mist. Several are averaged. Until at least one is chosen, the humidifier is left alone.",
+          "min_level": "Off: room control switches the humidifier off once the room is well above target. Sleep: it keeps it on Sleep instead, so it never switches off on its own. Turning the humidifier entity off always switches it off.",
+          "safety_enabled": "Only with lowest level Sleep: switch off anyway when the room gets far too humid (e.g. after cooking or showering), back to Sleep once it's 1 % below the limit.",
+          "safety_margin": "How far above the target the safety switch-off kicks in.",
+          "device_auto": "Any button on the device switches to manual: the humidifier entity shows the device's mode until Room control is chosen again (or the entity is turned on). The device's Auto button can instead resume room control once the device has stayed on Auto for 5 s (so cycling through the modes doesn't trigger it), optionally with the target set on the device: press Auto, set the humidity with the device's humidity button, and 5 s after the last press room control resumes with that target. While it resumes room control, the device's own Auto mode is still available from Home Assistant as mode Auto (device); set it to switch to manual to use Auto from the device too."
+        },
+        "sections": {
+          "sensor_settings": {
+            "name": "Room sensors",
+            "data": {
+              "averaging_window": "Averaging window",
+              "sensor_timeout": "Sensor timeout",
+              "builtin_fallback": "Fall back to the built-in sensor"
+            },
+            "data_description": {
+              "averaging_window": "Each sensor's readings are averaged over this time, then the sensors are averaged. Smooths noisy, fast sensors (e.g. Bluetooth sensors sending every few seconds); adds delay. 0 = use the latest value, best for sensors that only report changes.",
+              "sensor_timeout": "A sensor that hasn't reported for this long is left out, as is one that's unavailable. Sensors that re-send their value regularly (heartbeat) can use a short timeout.",
+              "builtin_fallback": "With no room sensor left, control on the humidifier's built-in sensor, corrected by how much it read above the room at each fan level while the room sensors worked. Off: keep the current level until a room sensor is back."
+            }
+          },
+          "tuning": {
+            "name": "Control tuning",
+            "data": {
+              "kp": "Gain",
+              "ti_minutes": "History build-up time",
+              "overshoot_off": "Switch off above target by",
+              "down_margin": "Step-down margin",
+              "step_down_seconds": "Step-down interval",
+              "control_interval": "Control interval"
+            },
+            "data_description": {
+              "kp": "Fan levels per % below target (0 off, 1 sleep, 2 medium, 3 high). Higher reacts more strongly; lower if it overshoots.",
+              "ti_minutes": "While the room stays below target, extra push builds up over this time (it doubles the push of a steady gap). Lower if the room settles below target; higher if it overshoots.",
+              "overshoot_off": "Switch off right away once the room is this far above target (with lowest level Off).",
+              "down_margin": "Step down a level only once the demand is clearly below it. Higher means fewer fan changes.",
+              "step_down_seconds": "At most one level down per this time. Stepping up is immediate.",
+              "control_interval": "How often the fan level is decided. A new sensor reading also triggers a decision right away."
+            }
+          },
+          "purge": {
+            "name": "Built-in sensor purge",
+            "data": {
+              "purge_threshold": "Purge at built-in humidity",
+              "purge_duration": "Purge duration"
+            },
+            "data_description": {
+              "purge_threshold": "The humidifier stops humidifying when its own sensor reaches 70 %, which happens long before the room does. Just before that, a short run on High dries the sensor's pocket.",
+              "purge_duration": "How long the purge runs on High. 0 = never purge."
+            }
+          }
+        }
+      }
+    }
+  },
+  "selector": {
+    "level": {
+      "options": {
+        "off": "Off",
+        "sleep": "Sleep"
+      }
+    },
+    "device_auto": {
+      "options": {
+        "resume": "Resumes room control",
+        "resume_target": "Resumes room control with the target set on the device",
+        "pause": "Switches to manual like any other button"
+      }
+    }
+  }
+}

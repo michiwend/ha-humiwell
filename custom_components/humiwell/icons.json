@@ -1,0 +1,74 @@
+{
+  "entity": {
+    "humidifier": {
+      "humidifier": {
+        "default": "mdi:air-humidifier",
+        "state": {
+          "off": "mdi:air-humidifier-off"
+        },
+        "state_attributes": {
+          "mode": {
+            "default": "mdi:air-humidifier",
+            "state": {
+              "room": "mdi:access-point",
+              "auto": "mdi:refresh-auto",
+              "sleep": "mdi:power-sleep",
+              "medium": "mdi:water-minus",
+              "high": "mdi:water-plus"
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "light": {
+        "default": "mdi:lightbulb-night",
+        "state_attributes": {
+          "effect": {
+            "default": "mdi:lightbulb-night",
+            "state": {
+              "humidity": "mdi:water-percent",
+              "warm": "mdi:fireplace",
+              "dawn": "mdi:weather-sunset-up",
+              "calm": "mdi:waves",
+              "breath": "mdi:weather-windy"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "mode": {
+        "default": "mdi:air-humidifier",
+        "state": {
+          "off": "mdi:power",
+          "auto": "mdi:refresh-auto",
+          "sleep": "mdi:power-sleep",
+          "medium": "mdi:water-minus",
+          "high": "mdi:water-plus"
+        }
+      },
+      "control_status": {
+        "default": "mdi:account-switch",
+        "state": {
+          "room": "mdi:access-point",
+          "room_builtin": "mdi:access-point",
+          "manual": "mdi:hand-back-right",
+          "off_on_device": "mdi:power",
+          "off_in_ha": "mdi:power",
+          "device_problem": "mdi:alert-circle-outline",
+          "handover": "mdi:timer-sand"
+        }
+      },
+      "device_target": {
+        "default": "mdi:target"
+      },
+      "drying_progress": {
+        "default": "mdi:fan-clock"
+      },
+      "fan_level": {
+        "default": "mdi:fan"
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "domain": "humiwell",
+  "name": "Humiwell",
+  "codeowners": [
+    "@michiwend"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/michiwend/ha-humiwell",
+  "integration_type": "device",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/michiwend/ha-humiwell/issues",
+  "loggers": [
+    "custom_components.humiwell"
+  ],
+  "requirements": [
+    "paho-mqtt>=2.0"
+  ],
+  "version": "0.1.0"
+}
