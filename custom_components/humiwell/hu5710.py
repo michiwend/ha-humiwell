@@ -2,8 +2,8 @@
 
 Everything specific to this device lives here:
 its shadow keys, modes and error bits (captured 2026-11-27..29), how to tell its own
-buttons from the Air+ app and from our commands, and its habit of turning the beep
-back on when switched off.
+buttons from the Air+ app and from our commands (K_STATUS_TYPE), and its habit of
+turning the beep back on when switched off.
 """
 
 from __future__ import annotations
@@ -64,7 +64,13 @@ ERROR_FLAGS = {              # bit -> kind, most severe first
 # Reminders: the device keeps humidifying (the rest stops it)
 MAINTENANCE_KINDS = {"wick"}
 
-# Telling our own commands from the app's and the device's buttons
+# Who made a change. Every report of the device says why it was sent (verified 2026-11-27,
+# confirmed 2026-12-18): "control" when it carries out a remote command (ours or the app's),
+# "status" otherwise (its buttons, its own doing, routine reports). After a command it
+# reports twice within about a second: the new mode with "control", then the new fan level
+# with "status". Which report made a change is airplus' job (ShadowChange.report).
+K_STATUS_TYPE = "StatusType"
+REMOTE = "control"
 COMMAND_WINDOW = 15          # a remote change within this many seconds of our command is ours
 BEEP_WINDOW = 30             # the same for the beep, which the device reports more slowly
 
@@ -93,13 +99,12 @@ class DeviceChange:
     """A change the humidifier reported, translated.
 
     fields: which of "power", "mode", "target" changed.
-    origin: who changed it: "humiwell" (our own command), "app" (the Air+ app) or
-            "device" (its buttons, or the device on its own).
-    first: the first update after connecting.
+    origin: who changed it: "humiwell" (our own command), "app" (the Air+ app), "device"
+            (its buttons, or the device on its own) or "unknown" (it changed while we
+            weren't following: the state after connecting, or reports lost on the way).
     """
     fields: frozenset[str]
     origin: str
-    first: bool = False
 
 
 def _recent(ts: float, window: float) -> bool:
@@ -268,30 +273,27 @@ class HU5710:
         self._send({K_BEEP: 0})
 
     # -- changes ----------------------------------------------------------------
-    def _origin(self, changed: dict, full: dict) -> str:
-        """Remote changes (ours or the app's) arrive with StatusType 'control'; the device's own
-        buttons don't (verified 2026-11-27). The merged state can still say 'control' from our
-        command just before, so that only counts while recent."""
-        recent = _recent(self.last_command, COMMAND_WINDOW)
-        if changed.get("StatusType") == "control" or (full.get("StatusType") == "control" and recent):
-            return "humiwell" if recent else "app"
+    def _origin(self, report: dict | None) -> str:
+        """Who made a change, from the report that made it (see K_STATUS_TYPE)."""
+        if report is None:
+            return "unknown"
+        if report.get(K_STATUS_TYPE) == REMOTE:
+            return "humiwell" if _recent(self.last_command, COMMAND_WINDOW) else "app"
         return "device"
 
     async def changes(self) -> AsyncIterator[DeviceChange]:
         """Every reported change that matters, translated. Also drains the device's update
         queue and keeps the beep off (the device sends updates every few seconds, so retries
         come too)."""
-        first = True
         while True:
-            changed, full = await self.dev.updates.get()
+            update = await self.dev.updates.get()
+            changed, origin = update.changed, self._origin(update.report)
             # The beep turned on by hand (not the reset that comes with a power change, nor
             # the echo of ours): stop keeping it off
-            if (not first and changed.get(K_BEEP) and K_POWER not in changed
+            if (origin != "unknown" and changed.get(K_BEEP) and K_POWER not in changed
                     and not _recent(self.beep_sent, BEEP_WINDOW)):
                 self.keep_beep_off = False
             self._keep_beep_off()
-            if not first and changed.keys() <= NOISY_KEYS:
+            if changed.keys() <= NOISY_KEYS:
                 continue
-            yield DeviceChange(frozenset(name for key, name in FIELDS.items() if key in changed),
-                               self._origin(changed, full), first)
-            first = False
+            yield DeviceChange(frozenset(name for key, name in FIELDS.items() if key in changed), origin)

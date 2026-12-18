@@ -34,6 +34,19 @@ Chain:
     user_id + mSecret      -> signed getToken -> 7-day JWT
     JWT                    -> deviceList, mqttInfo (pre-signed 1h single-use WSS URL)
     WSS MQTT               -> AWS IoT device shadow: read `reported`, write `desired`
+
+Following the shadow (AirPlusDevice):
+    The device writes its complete state to `reported`, we write commands to `desired`.
+    Every write raises the shadow's `version` by one. update/documents carries the
+    whole shadow before (`previous`) and after (`current`) each write; get/accepted
+    carries the whole shadow once, after connecting.
+
+    MQTT delivery is neither ordered nor guaranteed, so the version decides:
+    - a document not newer than the last one applied is late or a duplicate: dropped
+    - a document whose `previous` is the one after ours means one write was missed:
+      `previous` is that write, so it's applied first, as the device reported it
+    - any larger gap, and the snapshot after connecting, are a resync: the changes are
+      applied, but nobody can say which report made them (ShadowChange.report is None)
 """
 
 from __future__ import annotations
@@ -47,6 +60,7 @@ import logging
 import re
 import ssl
 import time
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import aiohttp
@@ -199,18 +213,31 @@ class AirPlusCloud:
         raise AirPlusError(f"mqttInfo returned nothing for {device_id}")
 
 
+@dataclass(frozen=True)
+class ShadowChange:
+    """Reported values that changed, and the device report that changed them.
+
+    report: the device's complete report that made the change, or None when that is
+            unknown (the snapshot after connecting, or writes missed in a gap).
+    """
+    changed: dict[str, Any]
+    report: dict[str, Any] | None
+
+
 class AirPlusDevice:
-    """One device's AWS IoT shadow over a pre-signed WSS URL.
+    """One device's AWS IoT shadow over a pre-signed WSS URL (see the module docstring).
 
     The URL is single-use, so every connect() fetches fresh mqttInfo.
-    `reported` always holds the latest merged reported state.
+    `reported` holds the device's latest reported state, `version` the shadow version
+    it belongs to; every change to it is queued in `updates`, in order.
     """
 
     def __init__(self, cloud: AirPlusCloud, device_id: str):
         self.cloud = cloud
         self.id = device_id
         self.reported: dict[str, Any] = {}
-        self.updates: asyncio.Queue[tuple[dict, dict]] = asyncio.Queue()  # (changed, full)
+        self.version: int | None = None          # shadow version of `reported`; None until the first state
+        self.updates: asyncio.Queue[ShadowChange] = asyncio.Queue()
         self._client: mqtt.Client | None = None
         self._connected = asyncio.Event()
         self._have_state = asyncio.Event()     # the first full state after connecting arrived
@@ -282,23 +309,44 @@ class AirPlusDevice:
         # Raw, before anything is picked out: StatusType, desired, metadata and version included
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug("[%s] received on %s: %s", self.id, topic, msg.payload.decode(errors="replace"))
-        reported = None
+        # update/accepted is not used: update/documents carries the same write, with `previous`
         if topic.endswith("/get/accepted"):
-            reported = pl.get("state", {}).get("reported")
+            self._loop.call_soon_threadsafe(self._on_snapshot, pl)
+            self._loop.call_soon_threadsafe(self._have_state.set)   # after the snapshot
         elif topic.endswith("/update/documents"):
-            reported = (pl.get("current") or {}).get("state", {}).get("reported")
+            self._loop.call_soon_threadsafe(self._on_document, pl)
         elif topic.endswith("rejected"):
             _LOGGER.warning("[%s] shadow rejected on %s: %s", self.id, topic, pl)
-        if reported is not None:
-            self._loop.call_soon_threadsafe(self._merge, reported)
-        if topic.endswith("/get/accepted"):
-            self._loop.call_soon_threadsafe(self._have_state.set)   # after the merge
 
-    def _merge(self, reported: dict):
+    # -- following the shadow (in the event loop) ----------------------------------------
+    def _on_snapshot(self, shadow: dict):
+        """get/accepted, after connecting: the whole shadow, whatever version we had before
+        (the shadow may even have been recreated). A resync: who made the changes is unknown."""
+        self._apply(_reported(shadow), shadow.get("version"), report=None)
+
+    def _on_document(self, doc: dict):
+        """update/documents: one write, with the shadow before and after it."""
+        previous, current = doc.get("previous") or {}, doc.get("current") or {}
+        version = current.get("version")
+        if self.version is not None and version is not None and version <= self.version:
+            _LOGGER.debug("[%s] dropped shadow version %s: have %s", self.id, version, self.version)
+            return
+        if previous.get("version") != self.version:
+            # Missed writes: `previous` is the shadow after them. If it was a single write,
+            # it is `previous` itself, as the device reported it
+            single = self.version is not None and previous.get("version") == self.version + 1
+            _LOGGER.debug("[%s] missed shadow versions %s..%s", self.id,
+                          None if self.version is None else self.version + 1, previous.get("version"))
+            self._apply(_reported(previous), previous.get("version"),
+                        report=_reported(previous) if single else None)
+        self._apply(_reported(current), version, report=_reported(current))
+
+    def _apply(self, reported: dict, version: int | None, report: dict | None):
         changed = {k: v for k, v in reported.items() if self.reported.get(k) != v}
         self.reported.update(reported)
+        self.version = version
         if changed:
-            self.updates.put_nowait((changed, dict(self.reported)))
+            self.updates.put_nowait(ShadowChange(changed, report))
 
     def set_desired(self, desired: dict):
         if not self._client or not self.connected:
@@ -306,3 +354,8 @@ class AirPlusDevice:
         payload = json.dumps({"state": {"desired": desired}})
         _LOGGER.debug("[%s] sending on %s: %s", self.id, self._t("update"), payload)
         self._client.publish(self._t("update"), payload, qos=1)
+
+
+def _reported(shadow: dict) -> dict[str, Any]:
+    """The `reported` part of a shadow document ({} if it has none)."""
+    return (shadow.get("state") or {}).get("reported") or {}

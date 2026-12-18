@@ -15,7 +15,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.humiwell.const import CONF_AUTH, CONF_DEVICE_ID, DOMAIN
 
-from .conftest import DEVICE_ID, MSECRET
+from .conftest import DEVICE_ID, MSECRET, report
 
 ENTITY = "humidifier.humidifier"
 ROOM = "sensor.room"
@@ -109,7 +109,7 @@ async def test_no_sensor_falls_back_to_builtin(hass, fake_device, freezer) -> No
     st = hass.states.get(ENTITY)
     assert status(hass) == "room_builtin"
     assert st.attributes["current_humidity"] == 51
-    entry.runtime_data.device.dev._merge({"D03125": 66})   # built-in rises: room ~58, above target
+    report(entry.runtime_data.device.dev, {"D03125": 66})   # built-in rises: room ~58, above target
     await minutes(hass, freezer, 1)
     assert fake_device[-1] == OFF
     assert any(e.data["kind"] == "sensor" for e in events)
@@ -174,7 +174,7 @@ async def test_button_on_device_pauses_until_turned_on(hass, fake_device, freeze
     await set_target(hass, freezer, 55)
     fake_device.clear()
     # Someone presses the mode button: sleep, reported without StatusType "control"
-    entry.runtime_data.device.dev._merge({"D0310C": 17, "StatusType": "status"})
+    report(entry.runtime_data.device.dev, {"D0310C": 17})
     await flush(hass)
     await minutes(hass, freezer, 3)
     assert status(hass) == "manual"
@@ -184,24 +184,73 @@ async def test_button_on_device_pauses_until_turned_on(hass, fake_device, freeze
     assert fake_device[-1] == HIGH
 
 
+async def command_sent(hass, freezer) -> tuple:
+    """Room control sends high; returns the device and the three documents that carry it
+    out: our `desired` write, the device's "control" report, its "status" report."""
+    room(hass, 50)
+    entry = await setup(hass)
+    await set_target(hass, freezer, 55)
+    dev = entry.runtime_data.device.dev
+    return dev, (dev.shadow.command(), dev.shadow.report(HIGH, "control"), dev.shadow.report({"D0310D": 3}))
+
+
+async def test_own_command_keeps_control(hass, fake_device, freezer) -> None:
+    dev, documents = await command_sent(hass, freezer)
+    for doc in documents:
+        dev._on_document(doc)
+    await flush(hass)
+    assert status(hass) == "room"
+
+
+async def test_own_command_with_its_control_report_lost(hass, fake_device, freezer) -> None:
+    dev, (ours, control, status_report) = await command_sent(hass, freezer)
+    dev._on_document(ours)
+    dev._on_document(status_report)                # "previous" holds the lost report
+    await flush(hass)
+    assert status(hass) == "room"
+
+
+async def test_own_command_with_its_reports_swapped(hass, fake_device, freezer) -> None:
+    """The likely cause of a night in manual: "status" overtook "control"."""
+    dev, (ours, control, status_report) = await command_sent(hass, freezer)
+    dev._on_document(ours)
+    dev._on_document(status_report)
+    dev._on_document(control)
+    await flush(hass)
+    assert status(hass) == "room"
+    assert dev.reported["D0310D"] == 3
+
+
+async def test_changes_while_away_keep_control(hass, fake_device, freezer) -> None:
+    """Nobody can say who changed what while we weren't following: control stays."""
+    dev, documents = await command_sent(hass, freezer)
+    dev._on_document(documents[-1])                # two documents lost
+    await flush(hass)
+    assert status(hass) == "room"
+    dev.shadow.report({"D0310C": 17})              # a change while disconnected...
+    await dev.connect()                            # ...seen in the snapshot after reconnecting
+    await flush(hass)
+    assert status(hass) == "room"
+
+
 async def test_purge_when_builtin_sensor_nears_cutoff(hass, fake_device, freezer) -> None:
     room(hass, 54.5)                               # needs a little: sleep
     entry = await setup(hass)
     await set_target(hass, freezer, 55)
     assert fake_device[-1] == SLEEP
-    entry.runtime_data.device.dev._merge({"D03125": 69})
+    report(entry.runtime_data.device.dev, {"D03125": 69})
     await flush(hass)
     await minutes(hass, freezer, 1)
     assert fake_device[-1] == HIGH
     assert hass.states.get(ENTITY).attributes["purge_left"] > 0
-    entry.runtime_data.device.dev._merge({"D03125": 60})
+    report(entry.runtime_data.device.dev, {"D03125": 60})
     await minutes(hass, freezer, 5)                # 4 min purge over
     assert fake_device[-1] != HIGH
 
 
 def press(entry, **shadow) -> None:
     """A button on the device: reported without StatusType 'control'."""
-    entry.runtime_data.device.dev._merge({**shadow, "StatusType": "status"})
+    report(entry.runtime_data.device.dev, shadow)
 
 
 async def test_auto_on_device_resumes(hass, fake_device, freezer) -> None:
@@ -279,7 +328,7 @@ async def test_beep_is_kept_off(hass, fake_device, freezer) -> None:
     await flush(hass)
     assert {"D03130": 0} in fake_device
     assert hass.states.get(switch).state == "on"
-    entry.runtime_data.device.dev._merge({"D03130": 0})   # the device confirms
+    report(entry.runtime_data.device.dev, {"D03130": 0})   # the device confirms
     await flush(hass)
     freezer.tick(timedelta(seconds=60))
     fake_device.clear()
@@ -338,10 +387,10 @@ async def test_dried_and_switched_off_resumes_after_refill(hass, fake_device, fr
     await set_target(hass, freezer, 55)
     dev = entry.runtime_data.device.dev
     events = async_capture_events(hass, f"{DOMAIN}_event")
-    dev._merge({"D03240": 0xC100 - 0x10000, "D0313A": 1})
+    report(dev, {"D03240": 0xC100 - 0x10000, "D0313A": 1})
     await minutes(hass, freezer, 1)
     assert status(hass) == "device_problem"
-    dev._merge({"D03102": 0, "D0313A": 0, "D03240": 0xC900 - 0x10000})   # dried: off by itself
+    report(dev, {"D03102": 0, "D0313A": 0, "D03240": 0xC900 - 0x10000})   # dried: off by itself
     await minutes(hass, freezer, 1)
     assert status(hass) == "device_problem"
     assert hass.states.get("binary_sensor.humidifier_other_error").state == "off"
@@ -349,7 +398,7 @@ async def test_dried_and_switched_off_resumes_after_refill(hass, fake_device, fr
     assert dried and dried[0]["finished"] and "switched itself off" in dried[0]["message"]
 
     fake_device.clear()
-    dev._merge({"D03240": 0xC800 - 0x10000})                          # refilled, still off
+    report(dev, {"D03240": 0xC800 - 0x10000})                          # refilled, still off
     await minutes(hass, freezer, 1)
     assert status(hass) == "room"
     assert fake_device[-1] == {"D03102": 1, **HIGH}
@@ -360,10 +409,10 @@ async def test_refill_while_drying(hass, fake_device, freezer) -> None:
     entry = await setup(hass, averaging_window=0)
     dev = entry.runtime_data.device.dev
     events = async_capture_events(hass, f"{DOMAIN}_event")
-    dev._merge({"D03240": 0xC100 - 0x10000, "D0313A": 1})
+    report(dev, {"D03240": 0xC100 - 0x10000, "D0313A": 1})
     await flush(hass)
     await minutes(hass, freezer, 16)
-    dev._merge({"D03240": 0, "D0313A": 0})
+    report(dev, {"D03240": 0, "D0313A": 0})
     await flush(hass)
     dried = [e.data for e in events if e.data["kind"] == "dried"]
     assert dried == [{"kind": "dried", "message": "Wick drying stopped after 16 min: tank refilled",
@@ -382,7 +431,7 @@ async def test_device_modes_from_home_assistant(hass, fake_device, freezer) -> N
     await call(hass, "set_mode", mode="auto")                # the device's own Auto, with the target
     assert fake_device[-1] == {"D0310C": 0, "D03128": 55}
     dev = entry.runtime_data.device.dev
-    dev._merge({"D0310C": 0, "StatusType": "control"})       # our command's echo: no handover
+    report(dev, {"D0310C": 0}, "control")    # our command's echo: no handover
     await flush(hass)
     fake_device.clear()
     await minutes(hass, freezer, 10)
@@ -390,11 +439,11 @@ async def test_device_modes_from_home_assistant(hass, fake_device, freezer) -> N
     assert status(hass) == "manual"
     assert hass.states.get(ENTITY).attributes["mode"] == "auto"
 
-    dev._merge({"D0310C": 65, "StatusType": "status"})       # high pressed on the device
+    report(dev, {"D0310C": 65})              # high pressed on the device
     await flush(hass)
     assert hass.states.get(ENTITY).attributes["mode"] == "high"
 
-    dev._merge({"D03102": 0, "StatusType": "status"})        # switched off on the device
+    report(dev, {"D03102": 0})               # switched off on the device
     await flush(hass)
     assert hass.states.get(ENTITY).state == "off"
     assert status(hass) == "off_on_device"
@@ -414,13 +463,13 @@ async def test_target_goes_to_the_device_in_its_auto(hass, fake_device, freezer)
     dev = entry.runtime_data.device.dev
     await call(hass, "set_mode", mode="auto")
     assert fake_device[-1] == {"D0310C": 0, "D03128": 55}
-    dev._merge({"D0310C": 0, "D03128": 55, "StatusType": "control"})
+    report(dev, {"D0310C": 0, "D03128": 55}, "control")
     await flush(hass)
     await set_target(hass, freezer, 48)
     assert fake_device[-1] == {"D03128": 48}
 
     await call(hass, "set_mode", mode="medium")
-    dev._merge({"D0310C": 19, "D03128": 70, "StatusType": "control"})
+    report(dev, {"D0310C": 19, "D03128": 70}, "control")
     await flush(hass)
     fake_device.clear()
     await set_target(hass, freezer, 52)

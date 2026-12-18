@@ -201,8 +201,8 @@ class Controller:
         """Track who controls the device: its own buttons pause room control; Auto on the
         device resumes it (as set in device_auto). True if a control step should follow now."""
         dev, f = self.device, ch.fields
-        if ch.first or ch.origin == "humiwell":
-            return False
+        if ch.origin in ("humiwell", "unknown"):
+            return False   # ours, or nobody can say whose: control stays as it is
         auto_resumes = self.settings.device_auto != "pause"
         adopt = self.settings.device_auto == "resume_target"
         if "target" in f and "mode" not in f and ch.origin == "device" and adopt and self.handover_until:

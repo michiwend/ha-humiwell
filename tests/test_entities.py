@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.humiwell.const import CONF_AUTH, CONF_DEVICE_ID, CONF_MODEL, DOMAIN
 
-from .conftest import DEVICE_ID, MSECRET
+from .conftest import DEVICE_ID, MSECRET, report
 
 
 async def _flush(hass: HomeAssistant) -> None:
@@ -43,24 +43,24 @@ async def test_states_follow_device(hass: HomeAssistant, fake_device) -> None:
 
     # The tank runs dry (0xC100 sent signed); the device reports its drying progress
     dev = entry.runtime_data.device.dev
-    dev._merge({"D03240": 0xC100 - 0x10000})
+    report(dev, {"D03240": 0xC100 - 0x10000})
     await _flush(hass)
     assert hass.states.get("binary_sensor.humidifier_water_tank_empty").state == "on"
     assert hass.states.get("binary_sensor.humidifier_drying_wick").state == "off"
-    dev._merge({"D0313A": 7})
+    report(dev, {"D0313A": 7})
     await _flush(hass)
     assert hass.states.get("binary_sensor.humidifier_drying_wick").state == "on"
     assert hass.states.get("sensor.humidifier_drying_progress").state == "7"
     assert hass.states.get("binary_sensor.humidifier_other_error").state == "off"
 
     # A bit we can't decode: Other error, with the code
-    dev._merge({"D03240": 0xC140 - 0x10000})
+    report(dev, {"D03240": 0xC140 - 0x10000})
     await _flush(hass)
     err = hass.states.get("binary_sensor.humidifier_other_error")
     assert err.state == "on" and err.attributes["error_code"] == "0xC140"
 
     # Switched off on the device
-    dev._merge({"D03102": 0})
+    report(dev, {"D03102": 0})
     await _flush(hass)
     assert hass.states.get("sensor.humidifier_device_mode").state == "off"
     assert hass.states.get("sensor.humidifier_fan_level").state == "0"
@@ -128,7 +128,7 @@ async def test_light(hass: HomeAssistant, fake_device) -> None:
     await call("turn_on", effect="dawn", brightness=60)      # ambient, low
     assert fake_device[-1] == {"D03135": 2, "D03137": 2, "D03105": 115}
 
-    dev._merge({"D03135": 2, "D03137": 2, "D03105": 115, "D03104": 115})   # the device reports it
+    report(dev, {"D03135": 2, "D03137": 2, "D03105": 115, "D03104": 115})   # the device reports it
     await _flush(hass)
     st = hass.states.get(light)
     assert st.state == "on" and st.attributes["effect"] == "dawn" and st.attributes["brightness"] == 128
@@ -139,6 +139,6 @@ async def test_light(hass: HomeAssistant, fake_device) -> None:
     await call("turn_off")
     assert fake_device[-1] == {"D03135": 0}
 
-    dev._merge({"D03102": 0})                                # device off: so is its light
+    report(dev, {"D03102": 0})                                # device off: so is its light
     await _flush(hass)
     assert hass.states.get(light).state == "off"

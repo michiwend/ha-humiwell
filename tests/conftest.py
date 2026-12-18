@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +19,37 @@ REPORTED = {"D03102": 1, "D0310C": 19, "D0310D": 2, "D03125": 59, "D03128": 70,
             "StatusType": "status"}
 
 
+class Shadow:
+    """The device's shadow in the cloud: each device report makes the update/documents
+    message the cloud sends (the whole shadow before and after, with versions)."""
+
+    def __init__(self, reported: dict[str, Any]):
+        self.reported = dict(reported)
+        self.version = 1
+
+    def snapshot(self) -> dict:
+        """What get/accepted delivers after connecting."""
+        return {"state": {"reported": dict(self.reported)}, "version": self.version}
+
+    def command(self) -> dict:
+        """A command written to `desired`: a version of its own, `reported` unchanged."""
+        previous = self.snapshot()
+        self.version += 1
+        return {"previous": previous, "current": self.snapshot()}
+
+    def report(self, values: dict[str, Any], status_type: str = "status") -> dict:
+        """The device reports `values` ("control": carrying out a remote command)."""
+        previous = self.snapshot()
+        self.reported.update(values, StatusType=status_type)
+        self.version += 1
+        return {"previous": previous, "current": self.snapshot()}
+
+
+def report(dev: AirPlusDevice, values: dict[str, Any], status_type: str = "status") -> None:
+    """The device reports `values`, and the document arrives as usual."""
+    dev._on_document(dev.shadow.report(values, status_type))
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations):
     yield
@@ -26,12 +58,15 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 @pytest.fixture
 def fake_device():
     """AirPlusDevice.connect/async_close without MQTT: connect marks it connected and
-    delivers REPORTED like the shadow's get/accepted would."""
+    delivers the shadow (REPORTED at first) like get/accepted would; the shadow is
+    `dev.shadow`. Yields the list of commands sent."""
     sent: list[dict] = []
 
     async def connect(self, timeout=20):
+        if not hasattr(self, "shadow"):
+            self.shadow = Shadow(REPORTED)
         self._connected.set()
-        self._merge(dict(REPORTED))
+        self._on_snapshot(self.shadow.snapshot())
 
     async def async_close(self):
         self._connected.clear()
