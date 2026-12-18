@@ -273,11 +273,15 @@ class AirPlusDevice:
         self._loop.call_soon_threadsafe(self._connected.set)
 
     def _on_message(self, client, userdata, msg):
+        topic = msg.topic
         try:
             pl = json.loads(msg.payload)
         except ValueError:
+            _LOGGER.debug("[%s] received on %s (not JSON): %r", self.id, topic, msg.payload)
             return
-        topic = msg.topic
+        # Raw, before anything is picked out: StatusType, desired, metadata and version included
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("[%s] received on %s: %s", self.id, topic, msg.payload.decode(errors="replace"))
         reported = None
         if topic.endswith("/get/accepted"):
             reported = pl.get("state", {}).get("reported")
@@ -299,4 +303,6 @@ class AirPlusDevice:
     def set_desired(self, desired: dict):
         if not self._client or not self.connected:
             raise AirPlusError(f"{self.id} not connected")
-        self._client.publish(self._t("update"), json.dumps({"state": {"desired": desired}}), qos=1)
+        payload = json.dumps({"state": {"desired": desired}})
+        _LOGGER.debug("[%s] sending on %s: %s", self.id, self._t("update"), payload)
+        self._client.publish(self._t("update"), payload, qos=1)

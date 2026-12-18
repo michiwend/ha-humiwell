@@ -184,6 +184,11 @@ automation:
           humidity: 55
 ```
 
+## Troubleshooting
+Turn on **Enable debug logging** on the integration's page (Settings → Devices & services
+→ Humiwell). The log then includes every raw message to and from the cloud; turning it off
+again downloads the log. It contains the device ID but no login data.
+
 ## Development
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
